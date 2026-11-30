@@ -635,6 +635,23 @@ def check(first, second):
         except Exception as diagnostic_error:
             print('Diagnostic GET natif HTTPS BRVMData indisponible:',
                   type(diagnostic_error).__name__)
+        # Real official closing-table probe, using the same parser as the app.
+        # No market data are written to the checkout or printed.
+        try:
+            source_request=urllib.request.Request(official_url,headers={
+                'Accept':'text/html','User-Agent':'BRVM-Family-Android-ReadOnly/1.0'})
+            with urllib.request.urlopen(source_request,timeout=12) as source_response:
+                raw=source_response.read(2*1024*1024+1)
+                assert len(raw)<=2*1024*1024
+                parsed=subprocess.run(['node','-e',
+                    "const fs=require('node:fs');const Q=require('./quotes');"
+                    "const q=Q.parseOfficialPage(fs.readFileSync(0,'utf8'));"
+                    "console.log(JSON.stringify({count:Object.keys(q).length,date:q.SNTS?.date,"
+                    "core:['SNTS','ORAC','CIEC','TOCI','SMBC','NTLC','PALC'].every(s=>!!q[s])}));"],
+                    input=raw,capture_output=True,cwd=ROOT,check=True,timeout=10)
+                print('Diagnostic tableau officiel natif:',parsed.stdout.decode().strip())
+        except Exception as diagnostic_error:
+            print('Diagnostic tableau officiel natif non validé:',type(diagnostic_error).__name__)
         probe_context.close()
         browser.close()
 
