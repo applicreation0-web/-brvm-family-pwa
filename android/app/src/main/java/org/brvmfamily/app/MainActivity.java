@@ -219,7 +219,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void readMarketCsv(String id) {
+    private void readMarketCsv(String id, boolean officialPage) {
         if (id == null || !id.matches("m[0-9]{1,10}")) return;
         if (!marketLoading.compareAndSet(false, true)) {
             deliverMarketCsv(id, "", "LECTURE_DEJA_EN_COURS");
@@ -230,11 +230,11 @@ public final class MainActivity extends Activity {
             String encoded = "", failure = "";
             try {
                 // No user-supplied URL: user records never enter this code path.
-                URL source = new URL("https://brvmdata.com/telechargements/actions-derniere-seance.csv");
+                URL source = new URL(officialPage ? "https://www.brvm.org/fr/cours-actions/0" : "https://brvmdata.com/telechargements/actions-derniere-seance.csv");
                 for (int redirects = 0; redirects <= 2; redirects++) {
                     if (!"https".equalsIgnoreCase(source.getProtocol()) ||
-                        !("brvmdata.com".equalsIgnoreCase(source.getHost()) ||
-                          "www.brvmdata.com".equalsIgnoreCase(source.getHost())))
+                        !(officialPage ? "www.brvm.org".equalsIgnoreCase(source.getHost()) :
+                          ("brvmdata.com".equalsIgnoreCase(source.getHost()) || "www.brvmdata.com".equalsIgnoreCase(source.getHost()))))
                         throw new IOException("REDIRECTION_EXTERNE_REFUSEE");
                     connection=(HttpURLConnection)source.openConnection();
                     connection.setRequestMethod("GET");
@@ -242,7 +242,7 @@ public final class MainActivity extends Activity {
                     connection.setConnectTimeout(10000);
                     connection.setReadTimeout(12000);
                     connection.setUseCaches(false);
-                    connection.setRequestProperty("Accept","text/csv,text/plain;q=0.9,*/*;q=0.5");
+                    connection.setRequestProperty("Accept",officialPage ? "text/html" : "text/csv,text/plain;q=0.9,*/*;q=0.5");
                     connection.setRequestProperty("User-Agent","BRVM-Family-Android-ReadOnly/1.0");
                     int status=connection.getResponseCode();
                     if (status==301 || status==302 || status==303 || status==307 || status==308) {
@@ -251,8 +251,8 @@ public final class MainActivity extends Activity {
                             throw new IOException("REDIRECTION_INVALIDE");
                         URL next=new URL(source,location);
                         if (!"https".equalsIgnoreCase(next.getProtocol()) ||
-                            !("brvmdata.com".equalsIgnoreCase(next.getHost()) ||
-                              "www.brvmdata.com".equalsIgnoreCase(next.getHost())))
+                            !(officialPage ? "www.brvm.org".equalsIgnoreCase(next.getHost()) :
+                              ("brvmdata.com".equalsIgnoreCase(next.getHost()) || "www.brvmdata.com".equalsIgnoreCase(next.getHost()))))
                             throw new IOException("REDIRECTION_EXTERNE_REFUSEE");
                         connection.disconnect();
                         connection=null;
@@ -263,7 +263,7 @@ public final class MainActivity extends Activity {
                     int expected=connection.getContentLength();
                     if(expected>2*1024*1024) throw new IOException("FICHIER_TROP_GROS");
                     String contentType=connection.getContentType();
-                    if(contentType!=null && contentType.toLowerCase(java.util.Locale.ROOT).contains("text/html"))
+                    if(!officialPage && contentType!=null && contentType.toLowerCase(java.util.Locale.ROOT).contains("text/html"))
                         throw new IOException("PAGE_HTML_AU_LIEU_DU_CSV");
                     try(InputStream input=connection.getInputStream();
                         ByteArrayOutputStream output=new ByteArrayOutputStream()) {
@@ -304,7 +304,12 @@ public final class MainActivity extends Activity {
     private final class FileBridge {
         @JavascriptInterface
         public void fetchMarketQuotes(String requestId) {
-            MainActivity.this.readMarketCsv(requestId);
+            MainActivity.this.readMarketCsv(requestId, false);
+        }
+
+        @JavascriptInterface
+        public void fetchOfficialMarketPage(String requestId) {
+            MainActivity.this.readMarketCsv(requestId, true);
         }
 
         @JavascriptInterface
