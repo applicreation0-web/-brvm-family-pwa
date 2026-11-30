@@ -116,8 +116,9 @@
       pending.resolve(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
     } catch(e) {pending.reject(e);}
   }
-  function androidCSV() {
-    if(typeof globalThis.BRVMAndroid?.fetchMarketQuotes!=='function') return null;
+  function androidCSV(official=false) {
+    const method=official?'fetchOfficialMarketPage':'fetchMarketQuotes';
+    if(typeof globalThis.BRVMAndroid?.[method]!=='function') return null;
     return new Promise((resolve,reject)=>{
       const requestId='m'+(++androidSeq);
       const timer=setTimeout(()=>{
@@ -125,7 +126,7 @@
         reject(Error('Expiration du délai de téléchargement Android.'));
       },16000);
       pendingAndroid.set(requestId,{resolve,reject,timer});
-      try {globalThis.BRVMAndroid.fetchMarketQuotes(requestId);}
+      try {globalThis.BRVMAndroid[method](requestId);}
       catch(e) {clearTimeout(timer);pendingAndroid.delete(requestId);reject(e);}
     });
   }
@@ -195,6 +196,8 @@
     return candidates[0];
   }
   async function officialPage(fetcher) {
+    const native=androidCSV(true);
+    if(native!==null) return parseOfficialPage(await native);
     const response=await fetcher(OFFICIAL_URL,{method:'GET',mode:'cors',credentials:'omit',
       referrerPolicy:'no-referrer',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
     if(!response.ok) throw Error('BRVM officielle HTTP '+response.status);
