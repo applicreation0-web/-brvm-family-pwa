@@ -156,6 +156,55 @@
     if(!response.ok) throw Error('Source de secours HTTP '+response.status);
     return parseSession(await readLimit(response,MAX_CSV));
   }
+  const OFFICIAL_URL='https://www.brvm.org/fr/cours-actions/0';
+  // Only read the published closing-price table, never the scrolling ticker.
+  // HTML is treated as inert text, never inserted into the application DOM.
+  function parseOfficialPage(html, now=F.today()) {
+    const plain=s=>s.replace(/<!--[\s\S]*?-->/g,' ').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ').replace(/<[^>]*>/g,' ')
+      .replace(/&(?:nbsp|#160|#8239|#xA0|#x202F);/gi,' ')
+      .replace(/&eacute;/gi,'é').replace(/&egrave;/gi,'è').replace(/&ocirc;/gi,'ô')
+      .replace(/\s+/g,' ').trim();
+    const norm=s=>plain(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+    const page=norm(html);
+    if(!/\bseance\s+fermee\b/.test(page)) throw Error('BRVM : séance non confirmée clôturée.');
+    const months=['janvier','fevrier','mars','avril','mai','juin','juillet','aout','septembre','octobre','novembre','decembre'];
+    const stamps=[...page.matchAll(/derniere mise a jour\s*:\s*(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s*,?\s*(\d{1,2})\s+([a-z]+)\s*,?\s*(\d{4})\s*-\s*\d{1,2}:\d{2}/g)];
+    if(stamps.length!==1) throw Error('BRVM : date de tableau absente ou ambiguë.');
+    const [,day,month,year]=stamps[0],m=months.indexOf(month)+1;
+    const date=year+'-'+String(m).padStart(2,'0')+'-'+day.padStart(2,'0');
+    if(!m||!F.date(date)||date>now||F.stale({date},1,now)) throw Error('BRVM : séance ancienne ou invalide.');
+    const tables=[...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)];
+    const candidates=[];
+    for(const table of tables) {
+      const rows=[...table[1].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
+        .map(row=>[...row[1].matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(cell=>plain(cell[1])));
+      const headerIndex=rows.findIndex(row=>row.some(x=>norm(x)==='symbole')&&row.some(x=>norm(x).includes('cours cloture'))&&row.some(x=>norm(x)==='volume'));
+      if(headerIndex<0) continue;
+      const header=rows[headerIndex],si=header.findIndex(x=>norm(x)==='symbole'),pi=header.findIndex(x=>norm(x).includes('cours cloture')),vi=header.findIndex(x=>norm(x)==='volume');
+      const number=s=>/^\d+$/.test((s||'').replace(/\s/g,''))?Number(s.replace(/\s/g,'')):NaN;
+      const result=[];
+      for(const row of rows.slice(headerIndex+1)) {
+        const symbol=F.normalizeSymbol((row[si]||'').toUpperCase()),price=number(row[pi]),volume=number(row[vi]);
+        if(!F.symbol(symbol)||!Number.isSafeInteger(price)||price<=0||!Number.isSafeInteger(volume)||volume<0) continue;
+        result.push([symbol,{price,date,basis:'provisional',source:'BRVM — tableau officiel de séance clôturée (avant bulletin)',status:volume===0?'reference':'active',kind:'ACTION',retrievedOn:now,fundamentals:{volume}}]);
+      }
+      if(result.length>=35&&result.length<=100&&new Set(result.map(x=>x[0])).size===result.length) candidates.push(collect(result));
+    }
+    if(candidates.length!==1) throw Error('BRVM : tableau de clôture incomplet ou ambigu.');
+    return candidates[0];
+  }
+  async function officialPage(fetcher) {
+    const response=await fetcher(OFFICIAL_URL,{method:'GET',mode:'cors',credentials:'omit',
+      referrerPolicy:'no-referrer',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+    if(!response.ok) throw Error('BRVM officielle HTTP '+response.status);
+    return parseOfficialPage(await readLimit(response,MAX_CSV));
+  }
+  function mergeNewer(primary,fallback) {
+    const merged={...primary};
+    for(const [s,q] of Object.entries(fallback)) if(!merged[s]||merged[s].date<q.date) merged[s]=q;
+    return merged;
+  }
   async function online(fetcher=fetch) {
     const own={method:'GET',credentials:'same-origin',referrerPolicy:'no-referrer',
       cache:'no-store',signal:AbortSignal.timeout(10000),redirect:'error'};
@@ -194,19 +243,14 @@
         primary=parse(await readLimit(response,MAX_CSV),{source:DIRECT_SOURCE,official:false,retrievedOn:F.today()});
       }
       if(Object.keys(primary).length<5) {primary=null;throw Error('Source de cotations trop incomplète.');}
-      if(Object.values(primary).every(q=>!F.stale(q,1))&&E.symbols.every(s=>primary[s])) return primary;
+      if(Object.values(primary).every(q=>q.date===F.today())&&E.symbols.every(s=>primary[s])) return primary;
     } catch(error) {failure=error;}
-    try {
-      const fallback=await fallbackSession(fetcher);
-      if(!primary) return fallback;
-      // Preserve primary quotes for equal dates; only take newer or missing observations.
-      const merged={...primary};
-      for(const [s,q] of Object.entries(fallback)) if(!merged[s]||merged[s].date<q.date) merged[s]=q;
-      return merged;
-    } catch(error) {
-      if(primary) return primary;
-      throw Error(String(failure?.message||'Source principale indisponible')+' ; secours : '+String(error.message||error)+'. Import CSV possible.');
-    }
+    const results=await Promise.allSettled([fallbackSession(fetcher),officialPage(fetcher)]);
+    let merged=primary||{};
+    // Prefer the direct closing table over intermediate sources for equal-date fallback observations.
+    for(const result of [results[1],results[0]]) if(result.status==='fulfilled') merged=mergeNewer(merged,result.value);
+    if(Object.keys(merged).length) return merged;
+    throw Error(String(failure?.message||'Source principale indisponible')+' ; secours : '+results.map(r=>r.status==='rejected'?String(r.reason?.message||r.reason):'OK').join(' ; ')+'. Import CSV possible.');
   }
 
   async function publicWatch(fetcher=fetch) {
@@ -230,5 +274,5 @@
     }
     return feed;
   }
-  return {parse,parseManual,parseSession,online,feedEnabled,publicWatch,receiveAndroidCsv,URL,FALLBACK_URL};
+  return {parse,parseManual,parseSession,parseOfficialPage,online,feedEnabled,publicWatch,receiveAndroidCsv,URL,FALLBACK_URL};
 });
