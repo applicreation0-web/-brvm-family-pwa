@@ -47,6 +47,8 @@ def check(first, second):
         context.route(market_url,lambda route: route.fulfill(status=503,
             headers={'access-control-allow-origin':'*','content-type':'text/plain'},
             body='source de test momentanement indisponible'))
+        official_url='https://www.brvm.org/fr/cours-actions/0'
+        context.route(official_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         fallback_url='https://raw.githubusercontent.com/harzat/brvm-data-public/main/seance.json'
         context.route(fallback_url,lambda route: route.fulfill(status=503,
             headers={'access-control-allow-origin':'*'},body='test offline'))
@@ -178,6 +180,7 @@ def check(first, second):
         # A small budget on a first SGI must never carry into a different SGI.
         switch_context=browser.new_context()
         switch_context.route(market_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
+        switch_context.route(official_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         switch_context.route(fallback_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         switch_page=switch_context.new_page()
         switch_page.goto(second+'/')
@@ -590,7 +593,7 @@ def check(first, second):
         page.get_by_role('button', name='Effacer définitivement').click()
         expect(page.locator('.total')).to_have_count(0)
         assert all(method=='GET' and not body and ('browser-only' not in url) and
-                   ((url.startswith(first+'/') and '?' not in url) or url in (market_url,fallback_url))
+                   ((url.startswith(first+'/') and '?' not in url) or url in (market_url,fallback_url,official_url))
                    for method,url,body in visited), 'Une transmission inattendue a été observée.'
         fresh.close()
         context.close()
