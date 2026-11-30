@@ -824,8 +824,9 @@
           (awaitingSession?' · Séance du jour non reçue':F.stale({date:last},1)?' · Ancien':'');
       }
       if(!silent) {
-        const msg=awaitingSession?'Séance du jour non reçue. Dernière séance fournisseur : '+showDate(session)+'. Les cours existants sont conservés.':accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
-          'Aucun cours plus récent accepté. Fournisseur : '+showDate(session)+'.';
+        const msg=(accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
+          'Aucun cours plus récent accepté. Fournisseur : '+showDate(session)+'.')+
+          (awaitingSession?' Séance du jour non reçue. Les cours plus récents déjà enregistrés sont conservés.':'');
         notify(msg+(rejected.length?' '+rejected.length+' cotations rejetées ; consulter le diagnostic.':''));
         if(rejected.length) marketUpdateHelp(marketFailure);
       }
