@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     private android.webkit.ValueCallback<Uri[]> fileChooser;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean marketLoading = new AtomicBoolean(false);
+    private final AtomicBoolean officialMarketLoading = new AtomicBoolean(false);
     private final Object exportGuard = new Object();
     private PendingExport export;
 
@@ -221,7 +222,8 @@ public final class MainActivity extends Activity {
 
     private void readMarketCsv(String id, boolean officialPage) {
         if (id == null || !id.matches("m[0-9]{1,10}")) return;
-        if (!marketLoading.compareAndSet(false, true)) {
+        final AtomicBoolean sourceLoading = officialPage ? officialMarketLoading : marketLoading;
+        if (!sourceLoading.compareAndSet(false, true)) {
             deliverMarketCsv(id, "", "LECTURE_DEJA_EN_COURS");
             return;
         }
@@ -294,7 +296,7 @@ public final class MainActivity extends Activity {
                 failure="ERREUR_RESEAU";
             } finally {
                 if(connection!=null) connection.disconnect();
-                marketLoading.set(false);
+                sourceLoading.set(false);
                 deliverMarketCsv(id,encoded,failure);
             }
         }, "brvm-market-read-only").start();
