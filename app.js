@@ -794,6 +794,9 @@
       const quotes=await Q.online();
       if(!db||busy||$('#modal').open||record.revision!==startingRevision) return; // Do not race an import, unlock or other write.
       const session=Object.values(quotes).map(q=>q.date).sort().at(-1);
+      const utc=new Date(), marketDay=utc.getUTCDay()>0&&utc.getUTCDay()<6;
+      const afterClose=utc.getUTCHours()*60+utc.getUTCMinutes()>=16*60+30;
+      const awaitingSession=marketDay&&afterClose&&session<F.today();
       const ordered=Object.entries(quotes).sort(([a],[b])=>a.localeCompare(b));
       let candidate=db,accepted=0,rejected=[];
       // A single broker's manually verified quote or a conflict with an older
@@ -812,16 +815,16 @@
       if(accepted) {busy=true;try {await put(candidate);render();} finally {busy=false;}}
       lastMarketSync={checkedAt:new Date().toLocaleString('fr-FR'),session,
         accepted,rejected:rejected.length};
-      marketFailure=rejected.length?rejected.length+' cotations incompatibles : '+rejected.slice(0,2).join(' ; '):'';
+      marketFailure=rejected.length?rejected.length+' cotations incompatibles : '+rejected.slice(0,2).join(' ; '):awaitingSession?'Séance du jour non reçue ; fournisseur en retard ou jour sans cotation. Cours précédents conservés.':'';
       const current=$('#quote-date');
       if(current) {
         const last=Object.values(db.quotes).map(q=>q.date).sort().at(-1);
         current.textContent=(last?'Cours enregistrés · '+showDate(last):'Cours absents')+
           (rejected.length?' · '+rejected.length+' rejet(s)':'')+
-          (F.stale({date:last},1)?' · Ancien':'');
+          (awaitingSession?' · Séance du jour non reçue':F.stale({date:last},1)?' · Ancien':'');
       }
       if(!silent) {
-        const msg=accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
+        const msg=awaitingSession?'Séance du jour non reçue. Dernière séance fournisseur : '+showDate(session)+'. Les cours existants sont conservés.':accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
           'Aucun cours plus récent accepté. Fournisseur : '+showDate(session)+'.';
         notify(msg+(rejected.length?' '+rejected.length+' cotations rejetées ; consulter le diagnostic.':''));
         if(rejected.length) marketUpdateHelp(marketFailure);
@@ -1614,7 +1617,7 @@
   }
   function scheduleRefresh() {
     if(db?.settings.autoQuotes!==false && db?.accounts.length && !document.hidden && (navigator.onLine||!!window.BRVMAndroid) && !busy && !$('#modal').open &&
-      Date.now()-lastQuoteAttempt>=15*60*1000) void refresh(true);
+      Date.now()-lastQuoteAttempt>=((new Date().getUTCDay()>0&&new Date().getUTCDay()<6&&new Date().getUTCHours()>=16&&new Date().getUTCHours()<19)?5:15)*60*1000) void refresh(true);
   }
   document.addEventListener('visibilitychange',scheduleRefresh);
   window.addEventListener('online',scheduleRefresh);
