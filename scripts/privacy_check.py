@@ -18,7 +18,7 @@ ALLOWED = re.compile(
     r'(?:app|sw|finance|engine|analysis|quotes|vault|review)\.js|'
     r'icons/icon-(?:192|512)\.png|icons/icon\.svg|market/(?:feed|public-watch)\.json|'
     r'scripts/(?:build|build_android|build_icons|privacy_check|prepare_feed|update_public_watch)\.py|'
-    r'tests/(?:[a-z_0-9]+\.test\.js|[a-z_0-9]+\.py|account-merge\.test\.js)|'
+    r'tests/(?:[a-z_0-9]+\.test\.js|[a-z_0-9]+\.py|account-merge\.test\.js|market-refresh-regression\.test\.js)|'
     r'android/(?:settings|build)\.gradle|android/gradle\.properties|android/app/build\.gradle|'
     r'android/app/src/main/AndroidManifest\.xml|'
     r'android/app/src/main/java/org/brvmfamily/app/MainActivity\.java|'

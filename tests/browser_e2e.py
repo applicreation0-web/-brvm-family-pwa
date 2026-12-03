@@ -47,6 +47,8 @@ def check(first, second):
         context.route(market_url,lambda route: route.fulfill(status=503,
             headers={'access-control-allow-origin':'*','content-type':'text/plain'},
             body='source de test momentanement indisponible'))
+        official_url='https://www.brvm.org/fr/cours-actions/0'
+        context.route(official_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         fallback_url='https://raw.githubusercontent.com/harzat/brvm-data-public/main/seance.json'
         context.route(fallback_url,lambda route: route.fulfill(status=503,
             headers={'access-control-allow-origin':'*'},body='test offline'))
@@ -178,6 +180,7 @@ def check(first, second):
         # A small budget on a first SGI must never carry into a different SGI.
         switch_context=browser.new_context()
         switch_context.route(market_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
+        switch_context.route(official_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         switch_context.route(fallback_url,lambda route: route.fulfill(status=503,headers={'access-control-allow-origin':'*'},body='test offline'))
         switch_page=switch_context.new_page()
         switch_page.goto(second+'/')
@@ -189,6 +192,8 @@ def check(first, second):
         confirm_import(switch_page,initialize=True)
         switch_page.get_by_role('button',name='Acheter',exact=True).click()
         switch_guide=switch_page.get_by_role('dialog')
+        expect(switch_guide.get_by_role('button',name='Enregistrer un achat exécuté')).to_be_visible()
+        switch_guide.get_by_role('button',name='Calculer des propositions CORE').click()
         switch_guide.locator('[name=accountId]').select_option('browser-only-a')
         switch_guide.locator('[name=budget]').fill('2500')
         switch_guide.locator('[name=accountId]').select_option('browser-only-a2')
@@ -204,6 +209,27 @@ def check(first, second):
         switch_guide.get_by_role('button',name='Recalculer les trois scénarios').click()
         expect(switch_guide.get_by_role('columnheader',name='Cours de référence').first).to_be_visible()
         expect(switch_guide.get_by_text('2 000 F',exact=True).first).to_be_visible()
+        switch_guide.get_by_role('button',name='Fermer',exact=True).click()
+        switch_page.get_by_role('button',name='Acheter',exact=True).click()
+        switch_guide.get_by_role('button',name='Saisir mon propre ordre d’achat').click()
+        expect(switch_guide.get_by_role('heading',name='Mon ordre d’achat')).to_be_visible()
+        switch_guide.locator('[name=accountId]').select_option('browser-only-a2')
+        switch_guide.locator('[name=symbol]').fill('TTLC')
+        switch_guide.locator('[name=qty]').fill('7')
+        switch_guide.locator('[name=price]').fill('2300')
+        switch_guide.locator('[name=orderStatus]').select_option('TRANSMIS')
+        switch_guide.locator('[name=reference]').fill('ORDRE-FICTIF-7')
+        switch_guide.get_by_role('button',name='Enregistrer mon ordre').click()
+        expect(switch_guide).not_to_be_visible()
+        expect(switch_page.locator('.operations-orders').get_by_text('Achat · TOCI',exact=False)).to_be_visible()
+        expect(switch_page.locator('.operations-orders').get_by_text('TRANSMIS',exact=True)).to_be_visible()
+        expect(switch_page.locator('.operations-orders').get_by_text('0 / 7',exact=False)).to_be_visible()
+        switch_page.locator('#nav [data-page=dashboard]').press('Enter')
+        switch_page.get_by_role('button',name='Acheter',exact=True).click()
+        switch_guide.get_by_role('button',name='Enregistrer un achat exécuté').click()
+        expect(switch_guide.locator('[name=qty]')).to_be_visible()
+        expect(switch_guide.locator('[name=price]')).to_be_visible()
+        expect(switch_guide.locator('[name=actualTotal]')).to_be_visible()
         switch_context.close()
         # Vendre 2 actions avec frais vrais, puis racheter une action sur avis.
         page.get_by_role('button', name='Vendre', exact=True).click()
@@ -226,6 +252,7 @@ def check(first, second):
         expect(sale).not_to_be_visible()
         page.get_by_role('button', name='Acheter', exact=True).click()
         guide=page.get_by_role('dialog')
+        guide.get_by_role('button',name='Calculer des propositions CORE').click()
         expect(guide.get_by_role('heading',name='Acheter · SGI et montant')).to_be_visible()
         assert int(guide.locator('[name=budget]').input_value())>80000
         guide.locator('[name=budget]').fill('30000')
@@ -590,7 +617,7 @@ def check(first, second):
         page.get_by_role('button', name='Effacer définitivement').click()
         expect(page.locator('.total')).to_have_count(0)
         assert all(method=='GET' and not body and ('browser-only' not in url) and
-                   ((url.startswith(first+'/') and '?' not in url) or url in (market_url,fallback_url))
+                   ((url.startswith(first+'/') and '?' not in url) or url in (market_url,fallback_url,official_url))
                    for method,url,body in visited), 'Une transmission inattendue a été observée.'
         fresh.close()
         context.close()
@@ -632,6 +659,23 @@ def check(first, second):
         except Exception as diagnostic_error:
             print('Diagnostic GET natif HTTPS BRVMData indisponible:',
                   type(diagnostic_error).__name__)
+        # Real official closing-table probe, using the same parser as the app.
+        # No market data are written to the checkout or printed.
+        try:
+            source_request=urllib.request.Request(official_url,headers={
+                'Accept':'text/html','User-Agent':'BRVM-Family-Android-ReadOnly/1.0'})
+            with urllib.request.urlopen(source_request,timeout=12) as source_response:
+                raw=source_response.read(2*1024*1024+1)
+                assert len(raw)<=2*1024*1024
+                parsed=subprocess.run(['node','-e',
+                    "const fs=require('node:fs');const Q=require('./quotes');"
+                    "const q=Q.parseOfficialPage(fs.readFileSync(0,'utf8'));"
+                    "console.log(JSON.stringify({count:Object.keys(q).length,date:q.SNTS?.date,"
+                    "core:['SNTS','ORAC','CIEC','TOCI','SMBC','NTLC','PALC'].every(s=>!!q[s])}));"],
+                    input=raw,capture_output=True,cwd=ROOT,check=True,timeout=10)
+                print('Diagnostic tableau officiel natif:',parsed.stdout.decode().strip())
+        except Exception as diagnostic_error:
+            print('Diagnostic tableau officiel natif non validé:',type(diagnostic_error).__name__)
         probe_context.close()
         browser.close()
 

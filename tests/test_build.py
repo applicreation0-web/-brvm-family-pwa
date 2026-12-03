@@ -44,7 +44,7 @@ class BuildTests(unittest.TestCase):
             self.assertTrue((self.build / script).is_file())
             subprocess.run(['node', '--check', str(self.build / script)], check=True)
         connections = [d.split()[1:] for d in page.csp.split(';') if d.strip().startswith('connect-src ')]
-        self.assertEqual(connections, [["'self'", "https://brvmdata.com",
+        self.assertEqual(connections, [["'self'", "https://www.brvm.org", "https://brvmdata.com",
             "https://raw.githubusercontent.com/harzat/brvm-data-public/main/seance.json"]])
         self.assertNotIn('http://', page.csp)
         self.assertNotIn('connect-src *', page.csp)

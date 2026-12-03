@@ -336,6 +336,26 @@
       </details>
       <p class="quiet">Les avis confirmés font foi : courtage réel, autres frais et impôts sur les achats/ventes. Les frais bancaires ou de tenue de compte non inclus dans un avis s'enregistrent séparément.</p>`;
   }
+  function buyChoice() {
+    modal('Acheter', '<p class="quiet">Choisissez votre mode de saisie. Les scénarios sont facultatifs et ne déterminent pas vos achats réels.</p>'+
+      '<div class="actions">'+btn('buy-manual','Enregistrer un achat exécuté','','primary')+
+      btn('buy-free-order','Saisir mon propre ordre d’achat')+
+      btn('buy-guided','Calculer des propositions CORE')+'</div>'+
+      '<p class="quiet">Un achat exécuté modifie les positions et les espèces. Un ordre transmis à la SGI réserve les espèces jusqu’à exécution ou annulation. Aucun ordre n’est envoyé depuis cette application.</p>');
+  }
+  function freeOrderForm(buyOnly=false, preferred='') {
+    const list=activeAccounts().filter(a=>a.currency==='XOF'&&(!buyOnly||a.portfolioId===portfolioId));
+    if(!list.length) throw Error('Ajouter un compte SGI actif en FCFA.');
+    modal(buyOnly?'Mon ordre d’achat':'Ordre manuel · achat ou vente',form('new-order',
+      (buyOnly?'<input type="hidden" name="side" value="BUY">':field('side','Nature',select('side',[['BUY','Acheter'],['SELL','Vendre']],'BUY')))+
+      field('accountId','Compte / SGI',select('accountId',accountsOptions(list),list.find(a=>a.id===preferred)?.id||list[0].id))+
+      field('symbol','Titre choisi librement',symInput())+field('qty','Quantité d’actions',integer('qty'))+
+      field('price','Cours limite (FCFA)',money('price'))+
+      field('orderStatus','État réel de l’ordre',select('orderStatus',[['PROJET','Projet — pas encore transmis'],['TRANSMIS','Déjà transmis à la SGI — en attente']],'PROJET'))+
+      field('reference','Référence / note SGI (obligatoire si transmis)',input('reference','','text','maxlength="180"'))+
+      '<p class="quiet">Quantité et cours sont libres, sans scénario CORE. Les espèces réservées sont estimées selon le barème de votre compte. Si l’ordre est déjà exécuté, utilisez la saisie d’achat réel ou rapprochez l’avis depuis son suivi. Aucun envoi à la SGI.</p>',
+      'Enregistrer mon ordre'));
+  }
   // The guided buy flow is a calculator, not a trade execution or brokerage connection.
   async function purchaseGuide(preselected, prefill={}) {
     // If and only if an authorized quote feed is configured, update before any recommendation.
@@ -367,7 +387,7 @@
         '<p><a href="https://www.brvm.org/fr/cours-actions/officiel" target="_blank" rel="noopener noreferrer">Consulter les cours officiels BRVM</a> · '+
         '<a href="https://www.brvm.org/fr/application-mobile" target="_blank" rel="noopener noreferrer">Application BRVM (différé 15 min)</a></p>',
         'Calculer mes scénarios')+
-      '<div class="actions">'+btn('buy-guide-refresh','Actualiser les cours')+btn('buy-manual','Saisir un achat déjà exécuté (avis SGI)')+'</div>');
+      '<div class="actions">'+btn('buy-guide-refresh','Actualiser les cours')+btn('buy-manual','Saisir un achat déjà exécuté (avis SGI)')+btn('buy-free-order','Saisir mon propre ordre d’achat')+'</div>');
   }
   function showPurchaseScenarios() {
     const draft=buyDraft;
@@ -407,7 +427,7 @@
       ' · <strong>Budget demandé :</strong> '+fc(r.budget)+'</p>'+(r.budget<r.available?'<p class="quiet">Le budget demandé est inférieur aux espèces disponibles de '+fc(r.available-r.budget)+'. Pour utiliser davantage, choisir Changer SGI ou budget.</p>':'')+
       '<p class="quiet">Pour un achat partiel : saisissez seulement la quantité réellement exécutée sur l’avis. À la prochaine ouverture d’Acheter, les scénarios seront recalculés avec les nouvelles espèces et positions.</p>'+
       warning+'<div class="actions">'+btn('buy-refresh','Actualiser les cours','','primary')+btn('quote-import','Importer CSV / JSON')+(draft.orderMode==='LIMIT'?btn('buy-limit-edit','Modifier les cours limites'):'')+'</div>'+market+'<div class="buy-scenarios">'+panels+'</div>'+
-      '<div class="actions">'+btn('buy-restart','Changer SGI ou budget')+'</div>'+
+      '<div class="actions">'+btn('buy-restart','Changer SGI ou budget')+btn('buy-free-order','Saisir mon propre ordre d’achat')+btn('buy-manual','Saisir un achat déjà exécuté (avis SGI)')+'</div>'+
       '<p class="quiet">Les scénarios suivent les écarts aux cibles CORE, et ne constituent pas une preuve de sous-valorisation ou de conformité charia. Vérifiez les cours et le justificatif avant exécution.</p>'+
       '<p><a href="https://www.brvm.org/fr/cours-actions/officiel" target="_blank" rel="noopener noreferrer">Vérifier les cours actuels sur la BRVM</a></p>');
   }
@@ -794,6 +814,9 @@
       const quotes=await Q.online();
       if(!db||busy||$('#modal').open||record.revision!==startingRevision) return; // Do not race an import, unlock or other write.
       const session=Object.values(quotes).map(q=>q.date).sort().at(-1);
+      const utc=new Date(), marketDay=utc.getUTCDay()>0&&utc.getUTCDay()<6;
+      const afterClose=utc.getUTCHours()*60+utc.getUTCMinutes()>=16*60+30;
+      const awaitingSession=marketDay&&afterClose&&session<F.today();
       const ordered=Object.entries(quotes).sort(([a],[b])=>a.localeCompare(b));
       let candidate=db,accepted=0,rejected=[];
       // A single broker's manually verified quote or a conflict with an older
@@ -812,17 +835,18 @@
       if(accepted) {busy=true;try {await put(candidate);render();} finally {busy=false;}}
       lastMarketSync={checkedAt:new Date().toLocaleString('fr-FR'),session,
         accepted,rejected:rejected.length};
-      marketFailure=rejected.length?rejected.length+' cotations incompatibles : '+rejected.slice(0,2).join(' ; '):'';
+      marketFailure=rejected.length?rejected.length+' cotations incompatibles : '+rejected.slice(0,2).join(' ; '):awaitingSession?'Séance du jour non reçue ; fournisseur en retard ou jour sans cotation. Cours précédents conservés.':'';
       const current=$('#quote-date');
       if(current) {
         const last=Object.values(db.quotes).map(q=>q.date).sort().at(-1);
         current.textContent=(last?'Cours enregistrés · '+showDate(last):'Cours absents')+
           (rejected.length?' · '+rejected.length+' rejet(s)':'')+
-          (F.stale({date:last},1)?' · Ancien':'');
+          (awaitingSession?' · Séance du jour non reçue':F.stale({date:last},1)?' · Ancien':'');
       }
       if(!silent) {
-        const msg=accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
-          'Aucun cours plus récent accepté. Fournisseur : '+showDate(session)+'.';
+        const msg=(accepted?accepted+' cotations actualisées, séance fournisseur du '+showDate(session)+'.':
+          'Aucun cours plus récent accepté. Fournisseur : '+showDate(session)+'.')+
+          (awaitingSession?' Séance du jour non reçue. Les cours plus récents déjà enregistrés sont conservés.':'');
         notify(msg+(rejected.length?' '+rejected.length+' cotations rejetées ; consulter le diagnostic.':''));
         if(rejected.length) marketUpdateHelp(marketFailure);
       }
@@ -989,7 +1013,9 @@
         case 'transaction': transaction(id||'DEPOSIT'); break;
         case 'open-planner': goTo('invest');$('.operations-planner').open=true;$('.operations-planner').scrollIntoView({block:'start'});break;
         case 'open-orders': goTo('invest');$('.operations-orders').open=true;$('.operations-orders').scrollIntoView({block:'start'});break;
-        case 'trade-buy': await purchaseGuide();break;
+        case 'trade-buy': buyChoice();break;
+        case 'buy-guided': await purchaseGuide();break;
+        case 'buy-free-order': freeOrderForm(true,$('#modal form[data-form=buy-budget] [name=accountId]')?.value||buyDraft?.result.accountId);break;
         case 'buy-restart': await purchaseGuide(buyDraft?.result.accountId);break;
         case 'buy-all-cash': {
           const f=$('#modal form[data-form=buy-budget]');
@@ -1042,7 +1068,7 @@
           buyDraft={...buyDraft,limitPrices:{},result:F.purchaseScenarios(db,{portfolioId,accountId:result.accountId,budget:result.budget,verifiedOnly})};
           showPurchaseScenarios();break;
         }
-        case 'buy-manual': transaction('BUY');break;
+        case 'buy-manual': transaction('BUY',{accountId:$('#modal form[data-form=buy-budget] [name=accountId]')?.value||buyDraft?.result.accountId});break;
         case 'buy-executed': {
           if(!buyDraft||buyDraft.revision!==record.revision) throw Error('Vos espèces ont changé : recalculez les scénarios.');
           const [key,index]=id.split('|');
@@ -1136,13 +1162,7 @@
           const a=db.attachments.find(x=>x.id===id);
           download(Uint8Array.from(atob(a.data),c=>c.charCodeAt(0)),a.name,'application/octet-stream');break;
         }
-        case 'new-order':
-          if(!activeAccounts().length) throw Error('Ajouter un compte actif.');
-          modal('Ordre manuel · achat ou vente',form('new-order',field('side','Nature',select('side',[['BUY','Acheter'],['SELL','Vendre']],'BUY'))+
-            field('accountId','Compte',select('accountId',accountsOptions(activeAccounts().filter(a=>a.currency==='XOF'))))+
-            field('symbol','Titre',symInput())+field('qty','Actions entières',integer('qty'))+
-            field('price','Limite indicative (FCFA)',money('price'))+
-            '<p class="quiet">Un projet ne touche ni aux espèces ni aux titres. Une vente requiert des actions réellement détenues ; les frais réels sont enregistrés à réception de l’avis.</p>','Enregistrer le projet'));break;
+        case 'new-order': freeOrderForm();break;
         case 'order-state': {
           const [o,status]=id.split('|');
           modal(status,form('order-state',field('reference','Référence / note de contrôle',input('reference','','text','required minlength="4" maxlength="180"')),
@@ -1388,7 +1408,12 @@
           const side=f.get('side');if(!['BUY','SELL'].includes(side)) throw Error('Type d’ordre inconnu.');
           if(side==='SELL') {const held=calc.accounts.find(x=>x.id===accountId)?.positions[s]?.qty||0;
             if(qty>held) throw Error('Vente supérieure aux actions détenues.');}
+          const state=f.get('orderStatus'),reference=trim(f,'reference');
+          if(!['PROJET','TRANSMIS'].includes(state)) throw Error('État d’ordre invalide.');
+          if(state==='TRANSMIS'&&reference.length<4) throw Error('Renseignez la référence ou note SGI (4 caractères minimum).');
           next=F.createPlan(db,{portfolioId:a.portfolioId,mode:'manuel',funding:{[accountId]:0},lines:[{accountId,symbol:s,qty,price,side,estimateRate:a.brokerRate+a.otherRate}]});
+          if(state==='TRANSMIS') next=F.orderTransition(next,next.orders.at(-1).id,'TRANSMIS',reference);
+          page='orders';message=state==='TRANSMIS'?'Ordre transmis enregistré localement. Aucun achat comptabilisé.':'Projet d’ordre enregistré localement.';
           break;
         }
         case 'save-plan':
@@ -1614,7 +1639,7 @@
   }
   function scheduleRefresh() {
     if(db?.settings.autoQuotes!==false && db?.accounts.length && !document.hidden && (navigator.onLine||!!window.BRVMAndroid) && !busy && !$('#modal').open &&
-      Date.now()-lastQuoteAttempt>=15*60*1000) void refresh(true);
+      Date.now()-lastQuoteAttempt>=((new Date().getUTCDay()>0&&new Date().getUTCDay()<6&&new Date().getUTCHours()>=16&&new Date().getUTCHours()<19)?5:15)*60*1000) void refresh(true);
   }
   document.addEventListener('visibilitychange',scheduleRefresh);
   window.addEventListener('online',scheduleRefresh);
